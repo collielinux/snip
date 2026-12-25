@@ -98,7 +98,7 @@ struct WlrPointer {
     if (!pointer)
       return;
     // One aggregate discrete event, axis_source AFTER axis_discrete
-    // (Hyprland ties the source to the most recent axis), one frame.
+    // (some compositors tie the source to the most recent axis), one frame.
     const std::uint32_t wlAxis = axis == Axis::Vertical ? 0 : 1;
     zwlr_virtual_pointer_v1_axis_discrete(
         pointer, timeMs(), wlAxis, wl_fixed_from_double(kNotchValue * notches),

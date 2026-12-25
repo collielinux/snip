@@ -305,7 +305,7 @@ void ScrollCapturePanel::updateKeyboardZone(const QPoint &point) {
 }
 
 void ScrollCapturePanel::setKeyboardGrab(bool grab) {
-  // Exclusive focus pins the pointer to this layer on Hyprland, including
+  // Exclusive focus pins the pointer to this layer on some compositors, including
   // over the input-region hole. OnDemand releases that grab while keeping the
   // overlay eligible for keyboard focus: None prevents Escape from reaching
   // it after scrolling. Pointer events restore Exclusive over the chrome;
@@ -814,7 +814,7 @@ void ScrollCapturePanel::continueCapture() {
   autoStalled_ = false;
   stopRequested_ = false;
   // Pressing Continue means the pointer was on our chrome, which is where we
-  // hold the keyboard, and Hyprland pins pointer focus to a layer that holds
+  // hold the keyboard, and some compositors pin pointer focus to a layer that holds
   // it, so the injected wheel would land on us instead of the page. Let it go
   // before parking the pointer back inside the frame.
   setKeyboardGrab(false);

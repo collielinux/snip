@@ -147,7 +147,7 @@ private:
   void enterSelected();
   void applyInputRegion();
   /// Takes exclusive keyboard focus over the chrome, or switches to on-demand
-  /// focus over the live page. Hyprland pins pointer focus to an exclusive
+  /// focus over the live page. Some compositors pin pointer focus to an exclusive
   /// layer, so the grab must be released for the page to stay scrollable.
   void setKeyboardGrab(bool grab);
   /// Holds the grab only while the pointer is on the overlay's own chrome, and

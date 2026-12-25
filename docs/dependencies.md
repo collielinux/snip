@@ -12,11 +12,11 @@ From `CMakeLists.txt`, this is the entire list:
 |---|---|
 | **Qt6** (Concurrent, Core, Gui, Test, Widgets) 6.8+ | Everything: windowing, painting, the editor UI, the worker-pool threading model ([threading.md](threading.md)), the test harness |
 | **LayerShellQt** | Layer-shell surfaces (the capture overlay and editor) |
-| **wayland-client** (pkg-config) | Raw protocol client code (`ext-image-copy-capture`, `zwlr_virtual_pointer_v1`) that LayerShellQt/QtWayland don't expose |
+| **wayland-client** (pkg-config) | Raw protocol client code (`wlr-screencopy`, `zwlr_virtual_pointer_v1`) that LayerShellQt/QtWayland don't expose |
 | **libdeflate** (pkg-config) | Fast lossless PNG compression and CRCs for 8-bit screenshots; avoids seconds of Qt/zlib encoding before a 6K preview can appear |
 | **wayland-scanner** + protocol XML | Generates the C bindings for the above at build time; not a runtime dependency |
 
-That's it. No JSON library (Qt's `QJsonDocument` handles `hyprctl -j`
+That's it. No JSON library (Qt's `QJsonDocument` handles `niri msg --json`
 output), no HTTP,
 no logging framework, no CLI-parsing library beyond `QCommandLineParser`,
 no general config-file parser beyond `QSettings` (used for the one optional INI
@@ -47,7 +47,7 @@ no user-visible benefit.
 
 | Process | Used for | Required? |
 |---|---|---|
-| `hyprctl` | Monitor/window discovery (`-j` JSON), floating pin placement, natural-scroll policy query | Yes — see [platform-scope.md](platform-scope.md) |
+| `niri` | Monitor/window discovery (`niri msg --json`), window placement, workspace events | Yes — see [platform-scope.md](platform-scope.md) |
 | `wl-copy` / `wl-paste` | Writing PNG/text to the Wayland clipboard, and verifying the write | Yes |
 | `xdg-open` | Opening a screenshot's containing folder in the default file browser | For Show in folder |
 | `xdg-mime` / `busctl` | Resolve the default folder application and ask it to select the screenshot with `FileManager1.ShowItems` | Optional — falls back to `xdg-open` |
@@ -116,7 +116,7 @@ Ask, in order:
    library: it doesn't grow the binary, doesn't add a build-time
    dependency, and fails gracefully (a missing/failed process is just an
    error message).
-3. **Does it exist only to support a non-Hyprland compositor?** Then it's
+3. **Does it exist only to support a compositor other than Niri?** Then it's
    out of scope — see [platform-scope.md](platform-scope.md).
 4. **Is it justified anyway?** Then it needs to earn its place in the table
    above, and this file needs to be updated in the same PR. A dependency

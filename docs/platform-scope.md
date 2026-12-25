@@ -1,90 +1,25 @@
-# Platform scope: Wayland + Hyprland, on purpose
+# Platform scope: Wayland + Niri, on purpose
 
-Snip targets one platform: **Wayland, on Hyprland, on Collie.** This is
-not a starting point we intend to broaden into a general Linux screenshot
-tool. It is a deliberate choice that keeps the code small and lets it use
-real platform facilities instead of lowest-common-denominator
-abstractions.
+Snip targets one platform: **Wayland, on Niri, on Collie.** This is Collie's fork; upstream targets Hyprland. Supporting a single compositor keeps the code small and lets it use real platform facilities instead of lowest-common-denominator abstractions.
 
-## What "Hyprland-only" means concretely
+## What is specific to Niri
 
-- Monitor and window discovery goes through `hyprctl` (`hyprctl monitors
-  -j`, `hyprctl clients -j`) — see `src/capture.cpp`. There is no
-  generic-compositor fallback for this, because there is no generic,
-  reliable way to ask an arbitrary Wayland compositor "what windows exist
-  and where."
-- Scroll capture's auto-scroll reads `hyprctl getoption input:natural_scroll`
-  to pre-compensate injected wheel events (`src/scroll-inject.cpp`) — a
-  Hyprland-specific input policy, queried the Hyprland-specific way.
-- The keyboard-grab dance in the scroll and area overlays
-  (`setKeyboardGrab` in `src/scroll-capture.cpp`) works around a specific,
-  observed Hyprland behavior: an exclusive keyboard grab on a layer surface
-  pins pointer focus to that layer even over an input-region hole. The
-  overlay therefore releases exclusive focus over the live page, retaining
-  on-demand keyboard interactivity so Escape can still reach it when focused.
-  Pointer events over the chrome restore exclusive focus. This documents a
-  Hyprland quirk, not a generic Wayland rule.
-- Hyprland's `no_screen_share` layer rule draws a black rectangle over the
-  layer's full bounds in output captures, including transparent regions. Do not
-  apply it to Snip: the scrolling overlay needs to capture the live desktop
-  through its transparent region. Ordinary captures happen before the overlay
-  maps and do not need an exclusion rule.
-- Notifications prefer `collie-notification-send` and fall back to
-  `COLLIE_OCR_LANGS`/`SNIP_OCR_LANGS` conventions that assume an Collie
-  install (see `src/capture.cpp`, README's OCR section).
+- Monitor and window discovery goes through `niri msg --json` (`src/niri.cpp`).
+- Niri reports where floating windows are, but only the size and order of tiled ones, not how far their workspace is scrolled. `locateNiriTiles` finds that in the capture itself: it looks for the straight edges that fit the tiles' sizes and order. A tile it cannot place with confidence is not offered, and the user can still drag a region.
+- Niri has no runtime window rules. The editor, the Save As dialog and the pins are floated by rules in Collie's `default/niri/window-rules.kdl`. Without them Snip floats the editor and the pins itself, a moment after they open.
+- Niri has no windows that show on every workspace. A pin listens to the event stream and moves itself to the workspace that comes up on its output.
+- Niri does not report the area a bar leaves free. A pin measures it by moving to two known fractions of it, and the result is shared between pins (`PinPlacement::measureWorkArea`).
+- Niri does not report the pointer. The hovered pin owns the open stack and closes it once the pointer has left.
+- A window has no position while it is being dragged, so the other pins only make room once it is dropped.
 
-## What's actually generic, and why it can work elsewhere by accident
+## What is plain Wayland
 
-Underneath the Hyprland-specific discovery, the capture and injection
-mechanisms are standard Wayland protocols: `ext-image-copy-capture` for
-reading pixels (`src/surface-capture.cpp`), `zwlr_virtual_pointer_v1` for
-injected scroll input (`src/scroll-inject.cpp`, protocol vendored in
-`protocols/`), and `layer-shell` for every overlay surface. Any wlroots
-compositor that implements the same protocols (Sway, river, and others)
-will likely run the fullscreen/region/window capture and the editor without
-modification, because that code never asks "is this Hyprland" — it asks the
-compositor for a capability and uses it if offered.
+- `wlr-screencopy` reads pixels (`src/surface-capture.cpp`). `copy_with_damage` is not used: Niri only looks for damage when it redraws, so a change drawn just before the request would be missed.
+- `zwlr_virtual_pointer_v1` injects scrolling (`src/scroll-inject.cpp`).
+- `layer-shell` shows every overlay.
 
-**This is fine, and it is not a target.** If it works on another
-wlroots compositor, that's a side effect of standing on real protocols
-instead of a bespoke integration, not a supported configuration. We do not
-add fallbacks, feature flags, or compatibility code to make it work
-somewhere else. We do not test on anything but Hyprland. A bug that only
-reproduces on another compositor is not a bug we chase.
+Working on another compositor is a side effect, not a target. Don't add branches on the compositor, a second discovery backend, or dependencies for one. X11, macOS and Windows are out of scope.
 
-## Contribution policy for other window managers
+## Checking a change
 
-A pull request that adds support for, or improves behavior on, a different
-Wayland compositor (niri, KDE/KWin, GNOME/Mutter, plain Sway, etc.) is
-**welcome if and only if it adds zero complexity to the Hyprland path.**
-Concretely:
-
-- **Accept:** using an existing generic protocol path that already runs on
-  Hyprland, where the PR is really "this also happens to work on niri,
-  here's the one guard that was Hyprland-specific and didn't need to be."
-- **Accept:** replacing a Hyprland-only call with a protocol-based
-  equivalent that is a strict improvement on Hyprland too (fewer external
-  processes, more accurate data, etc.) and happens to be portable as a
-  bonus.
-- **Reject:** anything that branches on compositor identity
-  (`if (hyprland) ... else if (kwin) ...`), adds a second discovery
-  backend, introduces a compositor-detection abstraction layer, or adds a
-  runtime/compile-time flag to select behavior. If it needs an `#ifdef`, a
-  new interface, or a "backend" concept, it doesn't belong here — fork it,
-  or maintain it downstream.
-- **Reject:** dependencies pulled in only to support another compositor
-  (e.g., a KWin scripting library, GNOME Shell D-Bus bindings). See
-  [dependencies.md](dependencies.md).
-
-If in doubt, the test is: **would a Hyprland user notice any difference —
-in binary size, startup time, code paths exercised, or dependencies — if
-this PR were reverted?** If the answer is no, it's probably fine. If the
-answer is yes, it's probably out of scope.
-
-## X11, macOS, Windows
-
-Not supported, not planned, not accepted. These are different enough
-(different capture APIs, different input injection, different window
-management entirely) that "zero added complexity" is not achievable, and
-there is no version of this tool that is simultaneously fast, small, and
-portable to them.
+The offscreen tests fake `niri`, so they cannot show that a real one behaves. After changing capture, placement or injection, try it in a live session, or in a Niri running nested in a window.

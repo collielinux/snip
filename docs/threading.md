@@ -162,14 +162,14 @@ purpose every time, since nothing enforces it automatically.
 ## Auto-scroll startup
 
 Auto-scroll Start and Continue run `spawnScrollInjector()` on a setup worker,
-including the natural-scroll subprocess query and Wayland/uinput probes. A
+including the Wayland probes. A
 watcher starts capture or reports setup failure on the GUI thread. Each attempt
 owns copied inputs and its own shared stop token; Back, Cancel and destruction
 cancel it without waiting for setup. A stale completion cannot start capture in
 a later session. The injection thread checks cancellation during its initial
 settle, before parking or nudging the pointer.
 
-Backend setup and injection still need live Hyprland verification when changed:
+Backend setup and injection still need live Niri verification when changed:
 offscreen tests cover responsiveness, cancellation, stale completions and panel
 lifetime, but cannot prove that compositor input reaches the underlying page.
 
@@ -186,7 +186,7 @@ earlier in the same call.
 
 See also [editing-model.md](editing-model.md) for what state a background
 render is allowed to read, and [dependencies.md](dependencies.md) for the
-processes (`tesseract`, `wl-copy`/`wl-paste`, `hyprctl`) these workers spawn.
+processes (`tesseract`, `wl-copy`/`wl-paste`, `niri msg`) these workers spawn.
 
 ## Floating pins
 
@@ -199,10 +199,9 @@ the full-resolution file; thumbnails are never output or working documents.
 
 Pin placement, compositor polling, and move dispatches run on a single worker
 per pin process. The GUI applies completed geometry snapshots through a watcher;
-it never waits for `hyprctl` during a drag. A runtime lock serializes placement
-across pin processes, with short-lived target reservations covering compositor
-animation latency. The initial monitor query uses the same worker pool; a fallback frame maps
-immediately and adopts the display-shaped size when the query finishes.
+it never waits for `niri msg` during a drag. A runtime lock serializes placement
+across pin processes. The initial monitor query uses the same worker pool, and
+the window maps at its display-shaped size once it finishes.
 Clipboard actions, saved copies for path sharing or revealing in a file browser,
 default-browser discovery and launch, editor launches, and drag
 payload preparation also run on workers. Final drag placement reports completion

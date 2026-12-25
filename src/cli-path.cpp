@@ -49,7 +49,7 @@ void configureCaptureCommandLine(QCommandLineParser &parser, bool beforeQt) {
     }
   }
   parser.setApplicationDescription(QStringLiteral(
-      "Native Wayland screenshot and annotation overlay for Hyprland and "
+      "Native Wayland screenshot and annotation overlay for Niri and "
       "Collie.\n"
       "\n"
       "With no target, drag for a region, click a window, or click open "

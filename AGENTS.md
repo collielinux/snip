@@ -1,7 +1,7 @@
 # Snip — Agent Guide
 
 Snip is a super fast, native Wayland screenshot and annotation overlay,
-built for [Collie](https://collie.org) on Hyprland. It captures region,
+built for [Collie](https://collie.org) on Niri. It captures region,
 window, or full monitor (plus a scrolling-region mode that stitches a taller
 page into one image), then copies it and opens a floating compositor preview.
 The preview fades after 7 seconds of idle time unless kept with its pin button,
@@ -45,20 +45,13 @@ change that touches the principle, not just this summary.
   a new key needs the same justification the existing ones had, not "this
   would be nice to expose."
 - **Speed first.** Instant capture, annotate, copy. No startup bloat.
-- **Wayland only, Hyprland only.** Monitor/window discovery, input
-  injection quirks, and notification conventions are all Hyprland-specific
-  on purpose. Code that happens to also run on another wlroots compositor,
-  because it stands on a real Wayland protocol rather than a Hyprland
-  shortcut, is a fine accident — it is not a target, not tested, and not a
-  bug magnet we chase. A PR that supports another compositor (niri, KDE,
-  etc.) is welcome **only if it adds zero complexity to the Hyprland
-  path** — no compositor branching, no backend abstraction, no new
-  dependency pulled in just for it. Otherwise it's rejected; fork it
-  instead. No X11, no macOS/Windows. See
-  [docs/platform-scope.md](docs/platform-scope.md).
+- **Wayland only, Niri only.** This is Collie's fork, ported from Hyprland.
+  Monitor/window discovery and window placement are Niri-specific on purpose:
+  no compositor branching, no backend abstraction. No X11, no macOS/Windows.
+  See [docs/platform-scope.md](docs/platform-scope.md).
 - **Lean, learned dependencies.** The dependency set is Qt6 + LayerShellQt +
   wayland-client + libdeflate, plus shelling out to a few existing Collie tools
-  (`hyprctl`, `wl-copy`/`wl-paste`, `tesseract`, `collie-notification-send`)
+  (`niri msg`, `wl-copy`/`wl-paste`, `tesseract`, `collie-notification-send`)
   instead of linking their equivalents in-process. Know this list before
   proposing an addition to it. See [docs/dependencies.md](docs/dependencies.md).
 - **Single small binary.** Everything (capture, editor, pin mode, scroll
@@ -92,7 +85,7 @@ change that touches the principle, not just this summary.
 | `src/scroll-inject.cpp/.hpp` | Auto-scroll wheel injection (uinput / `zwlr_virtual_pointer_v1`) |
 | `src/auto-capture.cpp/.hpp`, `src/stitch.cpp/.hpp` | Pure, offline-testable frame classification and stitching |
 | `src/stitch-replay.cpp` | Standalone tool: replay a dumped frame directory through the stitcher with no compositor |
-| `src/surface-capture.cpp` | In-process output/window capture via `ext-image-copy-capture` |
+| `src/surface-capture.cpp` | In-process output/window capture via `wlr-screencopy` |
 | `src/cut.cpp/.hpp` | Cut-band tool: remove a strip and collapse the gap |
 | `src/recent-snaps.cpp/.hpp` | The recents shelf: shelving/reopening working documents |
 | `src/output-config.cpp/.hpp`, `src/palette-config.cpp/.hpp` | The optional `snip.conf` INI: output destination/filename, color presets |
@@ -129,7 +122,7 @@ Always run `make check` after behavioral changes. CI
 push and PR.
 
 Dependencies (Arch): `base-devel cmake ninja pkgconf qt6-base layer-shell-qt
-wayland wayland-protocols libdeflate wl-clipboard xdg-utils tesseract tesseract-data-eng`. See
+wayland libdeflate wl-clipboard xdg-utils tesseract tesseract-data-eng`. See
 [docs/dependencies.md](docs/dependencies.md) before adding to this list.
 
 ## Release process

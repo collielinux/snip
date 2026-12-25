@@ -2,7 +2,7 @@
 
 See the [changelog](CHANGELOG.md) for release highlights and unreleased changes.
 
-A native Wayland screenshot and annotation overlay designed for Collie and Hyprland.
+A native Wayland screenshot and annotation overlay designed for Collie and Niri.
 It captures the focused monitor before mapping an exclusive layer-shell surface, so the
 editor never appears in its own screenshot. The editor retains annotations as movable,
 resizable vector layers and preserves the monitor's native pixels on scaled displays.
@@ -94,10 +94,10 @@ preview keeps it on screen.
 
 ## Platform scope
 
-The supported target is **Wayland + Hyprland**, with Collie as the primary integration.
+The supported target is **Wayland + Niri**, with Collie as the primary integration.
 The renderer, layer surface, clipboard, and monitor capture use Wayland protocols;
-monitor/window discovery currently calls `hyprctl`. The focused output is captured
-in-process through `ext-image-copy-capture` before the layer maps. Selection displays
+monitor/window discovery calls `niri msg`. The focused output is captured
+in-process through `wlr-screencopy` before the layer maps. Selection displays
 that captured frame, while the annotation editor uses
 a translucent layer scrim over the live desktop and draws only the selected capture.
 Another Wayland compositor could support the application after supplying equivalent
@@ -105,7 +105,7 @@ monitor and window discovery; generic Wayland support is not claimed by 1.0.
 
 Runtime commands used by the application:
 
-- `hyprctl`
+- `niri`
 - `wl-copy` and `wl-paste`
 - `tesseract`
 - `collie-notification-send` when available; saved captures include a thumbnail and
@@ -123,50 +123,13 @@ cd snip
 
 The installer uses Collie's package helper for missing dependencies, builds in
 `~/.cache/snip`, and installs under `~/.local`. It does not modify
-Hyprland configuration.
+Niri configuration.
 
-Pinned-window placement uses the Lua dispatcher on Collie’s Hyprland.
-
-### Hyprland binding
-
-Paste this into a Lua config loaded after `require("default.hypr.collie")`:
-
-```lua
-hl.unbind("PRINT")
-hl.unbind("F12")
-hl.unbind("ALT + SHIFT + 4")
-
-o.bind("PRINT", "Screenshot", "snip")
-o.bind("F12", "Screenshot", "snip")
-o.bind("ALT + SHIFT + 4", "Screenshot", "snip")
-
-hl.layer_rule({
-  match = { namespace = "^snip$" },
-  no_anim = true,
-  animation = "none",
-})
-```
-
-Do not add `no_screen_share = true` to the Snip layer rule. Hyprland
-replaces an excluded layer's entire rectangle with black in captures, including
-transparent areas. Because the scrolling overlay covers the monitor, that rule
-blacks out the live region and prevents stitching. If you used an earlier version
-of these instructions, remove that property and reload Hyprland before capturing
-again. Ordinary captures already grab the screen before the overlay appears.
-
-Each of these keys toggles: the first press opens the overlay, the next press dismisses it.
-
-Apply and verify:
-
-```bash
-hyprctl reload
-hyprctl configerrors
-hyprctl binds -j | jq -c \
-  '[.[] | select(.description == "Screenshot") | {modmask,key,description}]'
-```
-
-`collie plugin add` is intentionally not used. Collie plugins are Quickshell QML
-extensions; they do not install native executables or system packages.
+Collie binds `Print` to its screenshot command and ships the window rules Snip
+needs in `default/niri/window-rules.kdl`. The key toggles: the first press opens
+the overlay, the next one dismisses it. Do not add `block-out-from` to a Niri
+layer rule for `snip`: the scrolling overlay covers the monitor, so that would
+black out the page being captured.
 
 Set `SNIP_PREFIX` before running `install-collie` to use a prefix other than
 `~/.local`.
@@ -178,7 +141,7 @@ Install the complete build/runtime dependency set:
 ```bash
 sudo pacman -S --needed \
   base-devel cmake ninja pkgconf qt6-base layer-shell-qt \
-  wayland wayland-protocols libdeflate hyprland wl-clipboard xdg-utils \
+  wayland libdeflate niri wl-clipboard xdg-utils \
   tesseract tesseract-data-eng
 ```
 
@@ -420,7 +383,7 @@ Filename tokens:
 |---|---|
 | `{date}` | `2026-08-23` (yyyy-MM-dd) |
 | `{time}` | `14-05-09` (HH-mm-ss) |
-| `{app}` | Slug of the app under the selection, e.g. `firefox`, `alacritty`, `nautilus` (from the Hyprland window class). Empty for fullscreen captures, file edits, and when nothing is known — the separator before or after it is dropped too, so the default pattern gives `screenshot-2026-08-23_14-05-09.png`. |
+| `{app}` | Slug of the app under the selection, e.g. `firefox`, `alacritty`, `nautilus` (from the window's app id). Empty for fullscreen captures, file edits, and when nothing is known — the separator before or after it is dropped too, so the default pattern gives `screenshot-2026-08-23_14-05-09.png`. |
 
 The default keeps the date first so the folder always sorts chronologically:
 `screenshot-2026-08-23_14-05-09-firefox.png`. Anything else in the pattern is
@@ -554,7 +517,7 @@ the preview available throughout annotation.
 In the editor, `Ctrl+P` or `P` renders a capture that stays pinned. It writes a
 `pin-<pid>-<n>-<random>.png` under the runtime snapshot directory, and launches
 the same `snip` executable in
-detached pin mode. Hyprland floats and pins each window on every workspace.
+detached pin mode. Pins float and follow you between workspaces.
 Idle pins overlap in a compact deck at the focused monitor's bottom-right
 corner, newest in front. The front card stays straight; the cards behind it
 alternate the same growing lean as the recents shelf: −3°, +6°, −9°, +12°.
@@ -628,8 +591,8 @@ The folder button follows the default `inode/directory` application. It asks
 that application to select the screenshot through `FileManager1.ShowItems` when
 supported, otherwise opens the containing folder with `xdg-open`.
 
-Hyprland placement uses runtime dispatches and
-requires no user window rules. The controls use the annotation toolbar’s vector
+Collie's Niri window rules float pins in the corner without focus or a second
+frame; everything after that is moved through `niri msg`. The controls use the annotation toolbar’s vector
 icons, including Lucide’s pin drawn directly by the renderer.
 
 Canvas boundary changes affect only preview and export clipping. The complete vector

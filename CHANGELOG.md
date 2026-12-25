@@ -5,6 +5,12 @@ earlier development is recorded in the [commit history](https://github.com/colli
 
 ## Unreleased
 
+### Changed
+
+- Snip runs on Niri instead of Hyprland: captures, window selection, scrolling
+  captures, the floating editor and pins. Pins follow you between workspaces.
+- Other pins make room when a dragged pin is dropped, not while it moves.
+
 ## 1.25.0
 
 ### Added
