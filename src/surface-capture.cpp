@@ -2,8 +2,7 @@
 #include "capture.hpp"
 #include "startup-timing.hpp"
 
-#include "ext-image-capture-source-v1-client-protocol.h"
-#include "ext-image-copy-capture-v1-client-protocol.h"
+#include "wlr-screencopy-unstable-v1-client-protocol.h"
 
 #include <QImage>
 #include <QTransform>
@@ -30,41 +29,40 @@ namespace capture_detail {
 struct OutputInfo {
   wl_output *output = nullptr;
   std::string name;
+  uint32_t globalName = 0;
+  /// The compositor hands over the output's raw buffer, so the capture has to
+  /// undo this itself.
+  int32_t transform = WL_OUTPUT_TRANSFORM_NORMAL;
 };
 
 struct CaptureState {
   wl_display *display = nullptr;
   wl_registry *registry = nullptr;
   wl_shm *shm = nullptr;
-  ext_output_image_capture_source_manager_v1 *outputSourceManager = nullptr;
-  ext_image_copy_capture_manager_v1 *captureManager = nullptr;
-  ext_image_capture_source_v1 *source = nullptr;
-  ext_image_copy_capture_session_v1 *session = nullptr;
-  ext_image_copy_capture_frame_v1 *frame = nullptr;
+  zwlr_screencopy_manager_v1 *captureManager = nullptr;
+  zwlr_screencopy_frame_v1 *frame = nullptr;
   wl_shm_pool *pool = nullptr;
   wl_buffer *buffer = nullptr;
   std::vector<std::unique_ptr<OutputInfo>> outputs;
-  std::vector<uint32_t> shmFormats;
+  /// The captured output; owned by `outputs`.
+  OutputInfo *target = nullptr;
+  /// What the compositor asked for with the latest frame.
   uint32_t width = 0;
   uint32_t height = 0;
+  uint32_t stride = 0;
   uint32_t format = 0;
-  /// Geometry/format the current shm buffer was actually created with. The
-  /// session can re-announce width/height/formats at any dispatch (mode or
-  /// scale change), even in the same batch as a frame's ready event, so
-  /// everything that touches the mapped buffer must use these, not the live
-  /// session values above.
+  /// What the current shm buffer was created with. A mode change between two
+  /// frames changes the values above, so everything that touches the mapped
+  /// buffer must use these.
   uint32_t bufferWidth = 0;
   uint32_t bufferHeight = 0;
+  uint32_t bufferStride = 0;
   uint32_t bufferFormat = 0;
-  uint32_t transform = WL_OUTPUT_TRANSFORM_NORMAL;
-  bool constraintsDone = false;
-  /// Set when the session re-announces its constraints (buffer_size after the
-  /// first done); the next frame needs a fresh buffer.
-  bool constraintsChanged = false;
+  bool yInvert = false;
+  bool formatDone = false;
   bool stopped = false;
   bool frameDone = false;
   bool frameReady = false;
-  uint32_t failureReason = 0;
   int fd = -1;
   void *memory = MAP_FAILED;
   std::size_t memorySize = 0;
@@ -72,19 +70,13 @@ struct CaptureState {
   /** Releases capture protocol objects before disconnecting the display. */
   ~CaptureState() {
     if (frame)
-      ext_image_copy_capture_frame_v1_destroy(frame);
-    if (session)
-      ext_image_copy_capture_session_v1_destroy(session);
-    if (source)
-      ext_image_capture_source_v1_destroy(source);
+      zwlr_screencopy_frame_v1_destroy(frame);
     for (const auto &output : outputs) {
       if (output->output)
         wl_output_release(output->output);
     }
-    if (outputSourceManager)
-      ext_output_image_capture_source_manager_v1_destroy(outputSourceManager);
     if (captureManager)
-      ext_image_copy_capture_manager_v1_destroy(captureManager);
+      zwlr_screencopy_manager_v1_destroy(captureManager);
     if (buffer)
       wl_buffer_destroy(buffer);
     if (pool)
@@ -102,8 +94,10 @@ struct CaptureState {
   }
 };
 
-void outputGeometry(void *, wl_output *, int32_t, int32_t, int32_t, int32_t,
-                    int32_t, const char *, const char *, int32_t) {}
+void outputGeometry(void *data, wl_output *, int32_t, int32_t, int32_t, int32_t,
+                    int32_t, const char *, const char *, int32_t transform) {
+  static_cast<OutputInfo *>(data)->transform = transform;
+}
 void outputMode(void *, wl_output *, uint32_t, int32_t, int32_t, int32_t) {}
 void outputDone(void *, wl_output *) {}
 void outputScale(void *, wl_output *, int32_t) {}
@@ -122,93 +116,63 @@ void registryGlobal(void *data, wl_registry *registry, uint32_t name,
     state.shm = static_cast<wl_shm *>(wl_registry_bind(
         registry, name, &wl_shm_interface, std::min(version, 1U)));
   } else if (std::strcmp(interface,
-                         ext_image_copy_capture_manager_v1_interface.name) ==
-             0) {
+                         zwlr_screencopy_manager_v1_interface.name) == 0 &&
+             version >= 3) {
     state.captureManager =
-        static_cast<ext_image_copy_capture_manager_v1 *>(wl_registry_bind(
-            registry, name, &ext_image_copy_capture_manager_v1_interface,
-            std::min(version, 1U)));
-  } else if (std::strcmp(
-                 interface,
-                 ext_output_image_capture_source_manager_v1_interface.name) ==
-             0) {
-    state.outputSourceManager =
-        static_cast<ext_output_image_capture_source_manager_v1 *>(
-            wl_registry_bind(
-                registry, name,
-                &ext_output_image_capture_source_manager_v1_interface,
-                std::min(version, 1U)));
+        static_cast<zwlr_screencopy_manager_v1 *>(wl_registry_bind(
+            registry, name, &zwlr_screencopy_manager_v1_interface, 3));
   } else if (std::strcmp(interface, wl_output_interface.name) == 0 &&
              version >= 4) {
     auto output = std::make_unique<OutputInfo>();
+    output->globalName = name;
     output->output = static_cast<wl_output *>(
         wl_registry_bind(registry, name, &wl_output_interface, 4));
     wl_output_add_listener(output->output, &kOutputListener, output.get());
     state.outputs.push_back(std::move(output));
   }
 }
-void registryRemoved(void *, wl_registry *, uint32_t) {}
+void registryRemoved(void *data, wl_registry *, uint32_t name) {
+  auto &state = *static_cast<CaptureState *>(data);
+  if (state.target && state.target->globalName == name)
+    state.stopped = true;
+}
 constexpr wl_registry_listener kRegistryListener{registryGlobal,
                                                  registryRemoved};
 
-void sessionBufferSize(void *data, ext_image_copy_capture_session_v1 *,
-                       uint32_t width, uint32_t height) {
+void frameBuffer(void *data, zwlr_screencopy_frame_v1 *, uint32_t format,
+                 uint32_t width, uint32_t height, uint32_t stride) {
   auto &state = *static_cast<CaptureState *>(data);
-  if (state.constraintsDone &&
-      (width != state.width || height != state.height)) {
-    state.constraintsChanged = true;
-    // A re-announcement replaces the constraint set; drop the old formats so
-    // the rebuild chooses from the current ones.
-    state.shmFormats.clear();
-  }
+  state.format = format;
   state.width = width;
   state.height = height;
+  state.stride = stride;
 }
-void sessionShmFormat(void *data, ext_image_copy_capture_session_v1 *,
-                      uint32_t format) {
-  auto &state = *static_cast<CaptureState *>(data);
-  if (state.constraintsDone)
-    state.constraintsChanged = true;
-  state.shmFormats.push_back(format);
+void frameFlags(void *data, zwlr_screencopy_frame_v1 *, uint32_t flags) {
+  static_cast<CaptureState *>(data)->yInvert =
+      flags & ZWLR_SCREENCOPY_FRAME_V1_FLAGS_Y_INVERT;
 }
-void sessionDmabufDevice(void *, ext_image_copy_capture_session_v1 *,
-                         wl_array *) {}
-void sessionDmabufFormat(void *, ext_image_copy_capture_session_v1 *, uint32_t,
-                         wl_array *) {}
-void sessionDone(void *data, ext_image_copy_capture_session_v1 *) {
-  static_cast<CaptureState *>(data)->constraintsDone = true;
-}
-void sessionStopped(void *data, ext_image_copy_capture_session_v1 *) {
-  auto &state = *static_cast<CaptureState *>(data);
-  state.stopped = true;
-  state.constraintsDone = true;
-  state.frameDone = true;
-}
-constexpr ext_image_copy_capture_session_v1_listener kSessionListener{
-    sessionBufferSize,   sessionShmFormat, sessionDmabufDevice,
-    sessionDmabufFormat, sessionDone,      sessionStopped};
-
-void frameTransform(void *data, ext_image_copy_capture_frame_v1 *,
-                    uint32_t transform) {
-  static_cast<CaptureState *>(data)->transform = transform;
-}
-void frameDamage(void *, ext_image_copy_capture_frame_v1 *, int32_t, int32_t,
-                 int32_t, int32_t) {}
-void framePresentation(void *, ext_image_copy_capture_frame_v1 *, uint32_t,
-                       uint32_t, uint32_t) {}
-void frameReady(void *data, ext_image_copy_capture_frame_v1 *) {
+void frameReady(void *data, zwlr_screencopy_frame_v1 *, uint32_t, uint32_t,
+                uint32_t) {
   auto &state = *static_cast<CaptureState *>(data);
   state.frameReady = true;
   state.frameDone = true;
 }
-void frameFailed(void *data, ext_image_copy_capture_frame_v1 *,
-                 uint32_t reason) {
+void frameFailed(void *data, zwlr_screencopy_frame_v1 *) {
   auto &state = *static_cast<CaptureState *>(data);
-  state.failureReason = reason;
+  // Also ends the wait for a buffer description that will not come.
+  state.formatDone = true;
   state.frameDone = true;
 }
-constexpr ext_image_copy_capture_frame_v1_listener kFrameListener{
-    frameTransform, frameDamage, framePresentation, frameReady, frameFailed};
+void frameDamage(void *, zwlr_screencopy_frame_v1 *, uint32_t, uint32_t,
+                 uint32_t, uint32_t) {}
+void frameDmabuf(void *, zwlr_screencopy_frame_v1 *, uint32_t, uint32_t,
+                 uint32_t) {}
+void frameBufferDone(void *data, zwlr_screencopy_frame_v1 *) {
+  static_cast<CaptureState *>(data)->formatDone = true;
+}
+constexpr zwlr_screencopy_frame_v1_listener kFrameListener{
+    frameBuffer, frameFlags,  frameReady,     frameFailed,
+    frameDamage, frameDmabuf, frameBufferDone};
 
 bool dispatchUntil(CaptureState &state, const bool *done, int timeoutMs,
                    QString &error) {
@@ -262,28 +226,40 @@ bool dispatchUntil(CaptureState &state, const bool *done, int timeoutMs,
   return true;
 }
 
+QImage::Format capturedImageFormat(uint32_t format) {
+  switch (format) {
+  case WL_SHM_FORMAT_ARGB8888:
+    return QImage::Format_ARGB32_Premultiplied;
+  case WL_SHM_FORMAT_XRGB8888:
+    return QImage::Format_RGB32;
+  case WL_SHM_FORMAT_ABGR8888:
+    return QImage::Format_RGBA8888_Premultiplied;
+  case WL_SHM_FORMAT_XBGR8888:
+    return QImage::Format_RGBX8888;
+  default:
+    return QImage::Format_Invalid;
+  }
+}
+
 bool createShmBuffer(CaptureState &state, QString &error) {
   StartupTimingScope timing("allocate capture shm buffer");
-  constexpr uint32_t formats[]{WL_SHM_FORMAT_ARGB8888, WL_SHM_FORMAT_XRGB8888,
-                               WL_SHM_FORMAT_ABGR8888, WL_SHM_FORMAT_XBGR8888};
-  const auto format = std::ranges::find_first_of(formats, state.shmFormats);
-  if (format == std::end(formats)) {
+  if (capturedImageFormat(state.format) == QImage::Format_Invalid) {
     error = QStringLiteral(
         "Compositor offered no supported surface capture format");
     return false;
   }
-  state.format = *format;
   if (state.width == 0 || state.height == 0 || state.width > 32768 ||
-      state.height > 32768) {
+      state.height > 32768 || state.stride < state.width * 4) {
     error = QStringLiteral("Compositor returned an invalid surface size");
     return false;
   }
 
   state.bufferWidth = state.width;
   state.bufferHeight = state.height;
+  state.bufferStride = state.stride;
   state.bufferFormat = state.format;
 
-  const std::size_t stride = static_cast<std::size_t>(state.bufferWidth) * 4;
+  const std::size_t stride = state.bufferStride;
   state.memorySize = stride * state.bufferHeight;
   if (state.memorySize >
       static_cast<std::size_t>(std::numeric_limits<int32_t>::max())) {
@@ -347,44 +323,39 @@ void destroyShmBuffer(CaptureState &state) {
   state.fd = -1;
 }
 
-/** Captures one frame from the open session into the shm buffer. */
+/** Captures one frame of the target output into the shm buffer, which is kept
+ *  between frames and replaced only when the output's mode changed. The cursor
+ *  is left out: scroll-capture frames are stitched, and a painted cursor would
+ *  become a moving artefact. */
 bool captureFrame(CaptureState &state, QString &error, int timeoutMs) {
-  StartupTimingScope timing("request + await composited frame");
-  if (!state.buffer) {
-    error = QStringLiteral("No capture buffer is available");
-    return false;
-  }
+  StartupTimingScope timing("request + await output frame");
+  state.formatDone = false;
   state.frameDone = false;
   state.frameReady = false;
-  state.failureReason = 0;
-  state.transform = WL_OUTPUT_TRANSFORM_NORMAL;
-  state.frame = ext_image_copy_capture_session_v1_create_frame(state.session);
-  ext_image_copy_capture_frame_v1_add_listener(state.frame, &kFrameListener,
-                                               &state);
-  ext_image_copy_capture_frame_v1_attach_buffer(state.frame, state.buffer);
-  ext_image_copy_capture_frame_v1_damage_buffer(
-      state.frame, 0, 0, static_cast<int32_t>(state.bufferWidth),
-      static_cast<int32_t>(state.bufferHeight));
-  ext_image_copy_capture_frame_v1_capture(state.frame);
-  const bool done = dispatchUntil(state, &state.frameDone, timeoutMs, error);
-  ext_image_copy_capture_frame_v1_destroy(state.frame);
-  state.frame = nullptr;
-  return done && state.frameReady;
-}
-
-QImage::Format capturedImageFormat(uint32_t format) {
-  switch (format) {
-  case WL_SHM_FORMAT_ARGB8888:
-    return QImage::Format_ARGB32_Premultiplied;
-  case WL_SHM_FORMAT_XRGB8888:
-    return QImage::Format_RGB32;
-  case WL_SHM_FORMAT_ABGR8888:
-    return QImage::Format_RGBA8888_Premultiplied;
-  case WL_SHM_FORMAT_XBGR8888:
-    return QImage::Format_RGBX8888;
-  default:
-    return QImage::Format_Invalid;
+  state.yInvert = false;
+  state.frame = zwlr_screencopy_manager_v1_capture_output(
+      state.captureManager, 0, state.target->output);
+  zwlr_screencopy_frame_v1_add_listener(state.frame, &kFrameListener, &state);
+  bool done = dispatchUntil(state, &state.formatDone, timeoutMs, error);
+  if (done && !state.frameDone) {
+    if (state.buffer && (state.width != state.bufferWidth ||
+                         state.height != state.bufferHeight ||
+                         state.stride != state.bufferStride ||
+                         state.format != state.bufferFormat))
+      destroyShmBuffer(state);
+    done = state.buffer || createShmBuffer(state, error);
+    if (done) {
+      zwlr_screencopy_frame_v1_copy(state.frame, state.buffer);
+      done = dispatchUntil(state, &state.frameDone, timeoutMs, error);
+    }
   }
+  zwlr_screencopy_frame_v1_destroy(state.frame);
+  state.frame = nullptr;
+  if (done && !state.frameReady)
+    error = state.stopped
+                ? QStringLiteral("The captured output is gone")
+                : QStringLiteral("Compositor could not capture the output");
+  return done && state.frameReady;
 }
 
 QImage copyCapturedImage(const CaptureState &state) {
@@ -392,7 +363,7 @@ QImage copyCapturedImage(const CaptureState &state) {
   const QImage::Format imageFormat = capturedImageFormat(state.bufferFormat);
   if (imageFormat == QImage::Format_Invalid)
     return {};
-  const int stride = static_cast<int>(state.bufferWidth * 4);
+  const int stride = static_cast<int>(state.bufferStride);
   return QImage(static_cast<uchar *>(state.memory),
                 static_cast<int>(state.bufferWidth),
                 static_cast<int>(state.bufferHeight), stride, imageFormat)
@@ -439,7 +410,7 @@ QImage takeCapturedImage(CaptureState &state) {
   QImage image(static_cast<uchar *>(state.memory),
                static_cast<int>(state.bufferWidth),
                static_cast<int>(state.bufferHeight),
-               static_cast<int>(state.bufferWidth * 4), imageFormat,
+               static_cast<int>(state.bufferStride), imageFormat,
                unmapCapturedImage, mapping);
   state.memory = MAP_FAILED;
   state.memorySize = 0;
@@ -478,54 +449,27 @@ QImage normalizeWaylandCapture(const QImage &image, std::uint32_t transform) {
   }
 }
 
-/** Opens the copy-capture session on `state.source` and sizes its buffer.
- *  Frames are captured without the cursor: scroll-capture frames are
- *  stitched, and a painted cursor would become a moving artefact. */
-static bool openCaptureSession(CaptureState &state, QString &error,
-                               const QString &stoppedError) {
-  StartupTimingScope timing("open capture session + constraints");
-  state.session = ext_image_copy_capture_manager_v1_create_session(
-      state.captureManager, state.source, 0);
-  ext_image_copy_capture_session_v1_add_listener(state.session,
-                                                 &kSessionListener, &state);
-  if (!dispatchUntil(state, &state.constraintsDone, 2000, error))
-    return false;
-  if (state.stopped) {
-    error = stoppedError;
-    return false;
-  }
-  return createShmBuffer(state, error);
-}
-
-static bool captureCurrentSource(CaptureState &state, QImage &image, QString &error,
-                          const QString &stoppedError,
-                          const QString &failedError,
-                          const QString &decodeError,
-                          const QString &transformError) {
-  if (!openCaptureSession(state, error, stoppedError))
-    return false;
-  if (!captureFrame(state, error, 2000)) {
-    if (state.stopped)
-      error = stoppedError;
-    else if (error.isEmpty())
-      error = failedError;
-    return false;
-  }
-  QImage captured = takeCapturedImage(state);
+/** Turns the raw output buffer upright. */
+static bool uprightCapture(const CaptureState &state, const QImage &captured,
+                           QImage &image, QString &error) {
   if (captured.isNull()) {
-    error = decodeError;
+    error = QStringLiteral("Could not decode native output capture");
     return false;
   }
-  image = normalizeWaylandCapture(captured, state.transform);
+  image = normalizeWaylandCapture(
+      state.yInvert ? captured.transformed(QTransform().scale(1, -1))
+                    : captured,
+      static_cast<std::uint32_t>(state.target->transform));
   if (image.isNull()) {
-    error = transformError;
+    error = QStringLiteral("Unsupported transform in native output capture");
     return false;
   }
   return true;
 }
 
-/** Connects to the display and binds the output-capture globals. */
-static bool connectOutputCaptureDisplay(CaptureState &state, QString &error) {
+/** Connects to the display and finds the named output to capture. */
+static bool connectOutputCapture(CaptureState &state,
+                                 const QString &outputName, QString &error) {
   StartupTimingScope timing("Wayland connect + registry roundtrips");
   state.display = wl_display_connect(nullptr);
   if (!state.display) {
@@ -539,11 +483,21 @@ static bool connectOutputCaptureDisplay(CaptureState &state, QString &error) {
     error = QStringLiteral("Could not enumerate Wayland capture sources");
     return false;
   }
-  if (!state.shm || !state.outputSourceManager || !state.captureManager) {
+  if (!state.shm || !state.captureManager) {
     error = QStringLiteral(
-        "Compositor does not expose ext-image-copy-capture output capture");
+        "Compositor does not expose wlr-screencopy output capture");
     return false;
   }
+  const auto match =
+      std::ranges::find_if(state.outputs, [&](const auto &output) {
+        return output->name == outputName.toStdString();
+      });
+  if (match == state.outputs.end()) {
+    error = QStringLiteral("Could not find Wayland output %1 for capture")
+                .arg(outputName);
+    return false;
+  }
+  state.target = match->get();
   return true;
 }
 
@@ -556,27 +510,9 @@ bool captureOutputSurface(const MonitorInfo &monitor, QImage &image,
   }
 
   CaptureState state;
-  if (!connectOutputCaptureDisplay(state, error))
-    return false;
-
-  const auto match =
-      std::ranges::find_if(state.outputs, [&](const auto &output) {
-        return output->name == monitor.name.toStdString();
-      });
-  if (match == state.outputs.end()) {
-    error = QStringLiteral("Could not find Wayland output %1 for capture")
-                .arg(monitor.name);
-    return false;
-  }
-
-  state.source = ext_output_image_capture_source_manager_v1_create_source(
-      state.outputSourceManager, (*match)->output);
-  return captureCurrentSource(
-      state, image, error,
-      QStringLiteral("Compositor stopped native output capture"),
-      QStringLiteral("Compositor could not capture the focused output"),
-      QStringLiteral("Could not decode native output capture"),
-      QStringLiteral("Unsupported transform in native output capture"));
+  return connectOutputCapture(state, monitor.name, error) &&
+         captureFrame(state, error, 2000) &&
+         uprightCapture(state, takeCapturedImage(state), image, error);
 }
 
 struct OutputCapture::State : capture_detail::CaptureState {};
@@ -587,23 +523,9 @@ OutputCapture::~OutputCapture() = default;
 bool OutputCapture::open(const QString &outputName, QString &error) {
   close();
   auto state = std::make_unique<State>();
-  if (!connectOutputCaptureDisplay(*state, error))
-    return false;
-  const std::string wanted = outputName.toStdString();
-  const auto match =
-      std::ranges::find_if(state->outputs, [&](const auto &output) {
-        return output->name == wanted;
-      });
-  if (match == state->outputs.end()) {
-    error = QStringLiteral("Output %1 is not available for native capture")
-                .arg(outputName);
-    return false;
-  }
-  state->source = ext_output_image_capture_source_manager_v1_create_source(
-      state->outputSourceManager, (*match)->output);
-  if (!openCaptureSession(
-          *state, error,
-          QStringLiteral("Compositor stopped native output capture")))
+  // The first frame sizes the buffer that every later grab reuses.
+  if (!connectOutputCapture(*state, outputName, error) ||
+      !captureFrame(*state, error, 2000))
     return false;
   state_ = std::move(state);
   return true;
@@ -614,53 +536,8 @@ bool OutputCapture::grab(QImage &image, QString &error, int timeoutMs) {
     error = QStringLiteral("Output capture is not open");
     return false;
   }
-  State &state = *state_;
-  // The buffer is reused frame after frame; only a constraint change (mode or
-  // format switch, announced by the session or reported by a failed frame)
-  // sizes a new one.
-  for (int attempt = 0; attempt < 2; ++attempt) {
-    if (state.constraintsChanged) {
-      state.constraintsChanged = false;
-      destroyShmBuffer(state);
-      if (!createShmBuffer(state, error)) {
-        // The next grab must retry the rebuild; without this it would attach
-        // a null buffer.
-        state.constraintsChanged = true;
-        return false;
-      }
-    }
-    if (captureFrame(state, error, timeoutMs))
-      break;
-    if (state.stopped) {
-      error = QStringLiteral("Compositor stopped native output capture");
-      return false;
-    }
-    if (state.failureReason ==
-            EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS &&
-        attempt == 0) {
-      state.constraintsChanged = true;
-      continue;
-    }
-    if (error.isEmpty())
-      error = QStringLiteral("Compositor could not capture the output");
-    return false;
-  }
-  if (!state.frameReady) {
-    if (error.isEmpty())
-      error = QStringLiteral("Compositor could not capture the output");
-    return false;
-  }
-  const QImage captured = copyCapturedImage(state);
-  if (captured.isNull()) {
-    error = QStringLiteral("Could not decode native output capture");
-    return false;
-  }
-  image = normalizeWaylandCapture(captured, state.transform);
-  if (image.isNull()) {
-    error = QStringLiteral("Unsupported transform in native output capture");
-    return false;
-  }
-  return true;
+  return captureFrame(*state_, error, timeoutMs) &&
+         uprightCapture(*state_, copyCapturedImage(*state_), image, error);
 }
 
 bool OutputCapture::isOpen() const { return state_ != nullptr; }

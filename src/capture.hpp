@@ -227,7 +227,6 @@ inline constexpr qreal kMinimumTextWrapWidth = 48.0;
 captureCanvasRect(const QSizeF &sourceFrameSize,
                   const QVector<Annotation> &annotations,
                   CanvasBoundaryMode boundaryMode = CanvasBoundaryMode::Framed);
-/** Captures the named output through ext-image-copy-capture. */
 /** A live native capture session for one output (`MonitorInfo::name`, e.g.
  *  "DP-3") over its own Wayland connection: open once, then grab frames
  *  repeatedly into the same buffer: a scroll capture takes many per second
@@ -240,15 +239,13 @@ public:
   OutputCapture(const OutputCapture &) = delete;
   OutputCapture &operator=(const OutputCapture &) = delete;
   [[nodiscard]] bool open(const QString &outputName, QString &error);
-  /// Grab the next frame. `timeoutMs` bounds the wait for the compositor to
-  /// deliver damage (a fully static output would otherwise block up to 2 s).
+  /// Grab the output as it is now; `timeoutMs` bounds the compositor's reply.
   /// Returns false on timeout as well as on real failures, and `error` is set
   /// either way; poll sessionStopped() to tell a dead session from a quiet
   /// screen and simply retry the rest.
   [[nodiscard]] bool grab(QImage &image, QString &error, int timeoutMs = 2000);
   [[nodiscard]] bool isOpen() const;
-  /// True once the compositor has stopped the session (output gone, mode
-  /// change it will not resume from); further grabs cannot succeed.
+  /// True once the output is gone; further grabs cannot succeed.
   [[nodiscard]] bool sessionStopped() const;
   /** Pixel size the compositor announced for frames (empty until open). */
   [[nodiscard]] QSize bufferSize() const;
