@@ -81,9 +81,9 @@ bool runChromeThemeSmoke(const QString &outputRoot, QString &error) {
     return false;
   }
   const QByteArray overrides =
-      "[hyprland]\nactive-border = 'rgba(11223380) rgb(445566) 45deg'\n"
+      "[niri]\nactive-border = 'rgba(11223380) rgb(445566) 45deg'\n"
       "[popups]\nbackground = 'background' # palette reference\n"
-      "text = 'foreground'\nborder = 'hyprland.active-border'\nborder-alpha = "
+      "text = 'foreground'\nborder = 'niri.active-border'\nborder-alpha = "
       "0.5\n"
       "[controls]\nnormal-color = 'foreground'\nnormal-fill-alpha = 0\n"
       "hover-cursor-fill-alpha = 1\nselected-fill-alpha = 0.5\n"

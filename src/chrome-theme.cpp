@@ -74,7 +74,7 @@ Values readValues(const QString &path) {
 }
 
 QString resolve(QString value, const Values &values) {
-  // Named palette colors and shell references (e.g. hyprland.active-border)
+  // Named palette colors and shell references (e.g. niri.active-border)
   // share a lookup. Bound chains so a malformed reference cycle is harmless.
   for (int depth = 0; depth < 16; ++depth) {
     const auto found = values.constFind(value);
@@ -323,7 +323,7 @@ ChromeTheme loadChromeTheme(const QString &directory) {
       {color(values, QStringLiteral("accent"), foreground)}};
   theme.activeBorder = border(
       values, QStringLiteral("popups.border"),
-      border(values, QStringLiteral("hyprland.active-border"),
+      border(values, QStringLiteral("niri.active-border"),
              border(values, QStringLiteral("hyprland_active_border"), accent)),
       alpha(values, QStringLiteral("popups.border-alpha"), 1.0));
   theme.inactiveBorder =
