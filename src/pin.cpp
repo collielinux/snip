@@ -504,6 +504,11 @@ public:
     return monitor.geometry.adjusted(insets.at(0).toInt(), insets.at(1).toInt(),
                                      -insets.at(2).toInt(), -insets.at(3).toInt());
   }
+  bool measured(const QPoint &point) const {
+    const auto monitor = monitorAt(monitors, point);
+    return monitor && state_.value(QStringLiteral("areas"))
+                          .toObject().contains(monitor->name);
+  }
   QRect workAreaAt(const QPoint &point) const {
     const auto monitor = monitorAt(monitors, point);
     return monitor ? workArea(*monitor) : QRect();
@@ -1858,8 +1863,9 @@ int runPinnedCapture(const QString &path, PinLifetime lifetime) {
       // Collie's window rule opens pins in the corner of the work area. One
       // that opened elsewhere means the bar changed or the rule is missing.
       const QPoint corner(qRound(kCornerMargin), qRound(kCornerMargin));
-      if (own()->rect.bottomRight() + corner !=
-              placement.workAreaAt(own()->rect.center()).bottomRight() &&
+      if ((!placement.measured(own()->rect.center()) ||
+           own()->rect.bottomRight() + corner !=
+               placement.workAreaAt(own()->rect.center()).bottomRight()) &&
           !placement.measureWorkArea(title))
         return {};
       const QRect screen = placement.workAreaAt(own()->rect.center());
