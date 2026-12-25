@@ -1,9 +1,8 @@
-/** @fileoverview Provides pure pinned-window packing and dispatch helpers. */
+/** @fileoverview Provides pure pinned-window packing helpers. */
 #pragma once
 
 #include <QPair>
 #include <QImage>
-#include <QJsonObject>
 #include <optional>
 #include <QPoint>
 #include <QRect>
@@ -74,19 +73,6 @@ pinInsertionPlan(QVector<QPair<QString, QRect>> column,
 /// left alone during compaction.
 [[nodiscard]] bool pinInColumn(const QRect &rect, const QSize &screenSize,
                                int margin, int gap);
-
-/// Dispatch expressions for a Lua-configured Hyprland, which evaluates the
-/// dispatch argument as Lua; the classic dispatcher grammar parses as an
-/// expression there and fails while reporting success.
-[[nodiscard]] QString pinFloatDispatch(const QString &address);
-[[nodiscard]] QString pinPinDispatch(const QString &address);
-[[nodiscard]] QString pinMoveDispatch(const QString &address, int x, int y);
-[[nodiscard]] QString pinRaiseDispatch(const QString &address);
-[[nodiscard]] QString pinFocusDispatch(const QString &address);
-/// Global logical geometry, including scale and quarter-turn transforms.
-[[nodiscard]] QRect pinMonitorGeometry(const QJsonObject &monitor);
-/// Global logical geometry excluding reserved space for bars on any edge.
-[[nodiscard]] QRect pinMonitorWorkArea(const QJsonObject &monitor);
 
 /// Control geometry shared by painting and hit testing: labeled actions in
 /// the center, drag/path/folder at top-left, and pin/close at top-right.

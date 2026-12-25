@@ -263,63 +263,6 @@ bool pinInColumn(const QRect &rect, const QSize &screenSize, int margin, int gap
   return std::abs(offset - column * stride) <= tolerance;
 }
 
-namespace {
-// Address selectors identify the exact client already filtered by app class.
-QString windowSelector(const QString &address) {
-  return QStringLiteral("window = \"address:%1\"").arg(address);
-}
-} // namespace
-
-QString pinFloatDispatch(const QString &address) {
-  return QStringLiteral("hl.dsp.window.float({ %1 })")
-      .arg(windowSelector(address));
-}
-
-QString pinPinDispatch(const QString &address) {
-  return QStringLiteral("hl.dsp.window.pin({ %1 })").arg(windowSelector(address));
-}
-
-QString pinMoveDispatch(const QString &address, int x, int y) {
-  return QStringLiteral(
-             "hl.dsp.window.move({ x = %1, y = %2, relative = false, %3 })")
-      .arg(x)
-      .arg(y)
-      .arg(windowSelector(address));
-}
-
-QString pinRaiseDispatch(const QString &address) {
-  return QStringLiteral("hl.dsp.window.alter_zorder({ mode = \"top\", %1 })")
-      .arg(windowSelector(address));
-}
-
-QString pinFocusDispatch(const QString &address) {
-  return QStringLiteral("hl.dsp.focus({ %1 })").arg(windowSelector(address));
-}
-
-QRect pinMonitorGeometry(const QJsonObject &monitor) {
-  const qreal scale = std::max<qreal>(0.0001, monitor.value(QStringLiteral("scale")).toDouble(1));
-  QSize pixels(monitor.value(QStringLiteral("width")).toInt(),
-               monitor.value(QStringLiteral("height")).toInt());
-  if (monitor.value(QStringLiteral("transform")).toInt() % 2 != 0)
-    pixels.transpose();
-  return {monitor.value(QStringLiteral("x")).toInt(),
-          monitor.value(QStringLiteral("y")).toInt(),
-          qRound(pixels.width() / scale), qRound(pixels.height() / scale)};
-}
-
-QRect pinMonitorWorkArea(const QJsonObject &monitor) {
-  const QRect geometry = pinMonitorGeometry(monitor);
-  const QJsonArray reserved = monitor.value(QStringLiteral("reserved")).toArray();
-  if (reserved.size() != 4)
-    return geometry;
-  // Hyprland reports left, top, right, bottom in logical coordinates,
-  // already accounting for the output's scale and transform.
-  return geometry.adjusted(std::max(0, reserved.at(0).toInt()),
-                           std::max(0, reserved.at(1).toInt()),
-                           -std::max(0, reserved.at(2).toInt()),
-                           -std::max(0, reserved.at(3).toInt()));
-}
-
 QRectF pinControlRect(const QSize &frame, int index) {
   if (frame.isEmpty())
     return {};

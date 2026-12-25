@@ -112,7 +112,7 @@ bool runPinRevealSmoke(QString &error) {
              "#!/bin/sh\n/bin/cat > \"${0%/*}/clipboard\"\n", true) ||
       !write(QStringLiteral("wl-paste"),
              "#!/bin/sh\n/bin/cat \"${0%/*}/clipboard\"\n", true) ||
-      !write(QStringLiteral("hyprctl"), "#!/bin/sh\nexit 1\n", true) ||
+      !write(QStringLiteral("niri"), "#!/bin/sh\nexit 1\n", true) ||
       !write(QStringLiteral("default-app"), "org.example.ChosenBrowser.desktop\n") ||
       !write(QStringLiteral("bus-ok"), "")) {
     error = QStringLiteral("Could not isolate the reveal commands");
@@ -328,7 +328,7 @@ bool runPinInteractionSmoke(QString &error) {
   }
   // Clipboard and compositor calls must not touch the developer's session.
   // An editor child exits in the smoke entry point before creating any UI.
-  for (const QString &name : {QStringLiteral("hyprctl"), QStringLiteral("wl-copy"),
+  for (const QString &name : {QStringLiteral("niri"), QStringLiteral("wl-copy"),
                               QStringLiteral("wl-paste")}) {
     QFile command(runtime.filePath(name));
     if (!command.open(QIODevice::WriteOnly) ||
@@ -445,46 +445,44 @@ bool runPinInteractionSmoke(QString &error) {
 
   // Feed the real drag watcher compositor snapshots without moving any window
   // in the developer's session. Dispatches still fail inside this fixture.
-  QFile hyprctl(runtime.filePath(QStringLiteral("hyprctl")));
-  if (!hyprctl.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
-      hyprctl.write("#!/bin/sh\ncase \"$*\" in\n"
-                    "  '-j clients') /bin/cat \"${0%/*}/clients.json\";;\n"
-                    "  '-j monitors') /bin/cat \"${0%/*}/monitors.json\";;\n"
-                    "  *) exit 1;;\nesac\n") < 0) {
+  QFile niri(runtime.filePath(QStringLiteral("niri")));
+  if (!niri.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+      niri.write("#!/bin/sh\ncase \"$*\" in\n"
+                 "  'msg --json windows') /bin/cat \"${0%/*}/windows.json\";;\n"
+                 "  'msg --json workspaces') echo '[{\"id\":1,\"output\":\"TEST\",\"is_active\":true}]';;\n"
+                 "  'msg --json outputs') echo '{\"TEST\":{\"name\":\"TEST\",\"logical\":"
+                 "{\"x\":0,\"y\":0,\"width\":1200,\"height\":900,\"scale\":1}}}';;\n"
+                 "  *) exit 1;;\nesac\n") < 0) {
     error = QStringLiteral("Could not prepare the drag compositor fixture");
     return false;
   }
-  hyprctl.close();
-  QFile monitors(runtime.filePath(QStringLiteral("monitors.json")));
-  if (!monitors.open(QIODevice::WriteOnly) ||
-      monitors.write("[{\"x\":0,\"y\":0,\"width\":1200,\"height\":900,"
-                     "\"scale\":1,\"focused\":true,\"reserved\":[0,0,0,0]}]") < 0) {
-    error = QStringLiteral("Could not prepare the drag monitor fixture");
-    return false;
-  }
-  monitors.close();
+  niri.close();
   const QRect screen(0, 0, 1200, 900);
   const QRect origin(986, 773, 200, 113);
   const CompositorPin older{QStringLiteral("snip-pin older"),
-                            QStringLiteral("0x222"), QRect(986, 640, 200, 113),
-                            true, true};
+                            QStringLiteral("222"), QRect(986, 640, 200, 113),
+                            true};
   const auto pinsAt = [&](const QRect &rect) {
-    return QVector<CompositorPin>{{window.windowTitle(), QStringLiteral("0x111"),
-                                  rect, true, true}, older};
+    return QVector<CompositorPin>{{window.windowTitle(), QStringLiteral("111"),
+                                  rect, true}, older};
   };
   const auto writePosition = [&](const QRect &rect) {
-    QJsonArray clients;
+    QJsonArray windows;
     for (const CompositorPin &pin : pinsAt(rect))
-      clients.push_back(QJsonObject{
-          {QStringLiteral("class"), QStringLiteral("snip")},
+      windows.push_back(QJsonObject{
+          {QStringLiteral("app_id"), QStringLiteral("snip")},
           {QStringLiteral("title"), pin.title},
-          {QStringLiteral("address"), pin.address},
-          {QStringLiteral("at"), QJsonArray{pin.rect.x(), pin.rect.y()}},
-          {QStringLiteral("size"), QJsonArray{pin.rect.width(), pin.rect.height()}},
-          {QStringLiteral("floating"), true}, {QStringLiteral("pinned"), true}});
-    QSaveFile file(runtime.filePath(QStringLiteral("clients.json")));
+          {QStringLiteral("id"), pin.address.toInt()},
+          {QStringLiteral("workspace_id"), 1},
+          {QStringLiteral("layout"),
+           QJsonObject{{QStringLiteral("tile_pos_in_workspace_view"),
+                        QJsonArray{pin.rect.x(), pin.rect.y()}},
+                       {QStringLiteral("window_offset_in_tile"), QJsonArray{0, 0}},
+                       {QStringLiteral("window_size"),
+                        QJsonArray{pin.rect.width(), pin.rect.height()}}}}});
+    QSaveFile file(runtime.filePath(QStringLiteral("windows.json")));
     return file.open(QIODevice::WriteOnly) &&
-           file.write(QJsonDocument(clients).toJson(QJsonDocument::Compact)) >= 0 &&
+           file.write(QJsonDocument(windows).toJson(QJsonDocument::Compact)) >= 0 &&
            file.commit();
   };
   const struct {

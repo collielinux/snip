@@ -27,14 +27,13 @@ struct MonitorInfo {
   QRect geometry;
   QSize pixelSize;
   qreal scale = 1.0;
-  int workspaceId = 0;
 };
 
 struct WindowTarget {
   QRect rect;
   QString stableId;
   QString title;
-  /** Hyprland window class (e.g. `firefox`, `org.gnome.Nautilus`). */
+  /** Wayland app id (e.g. `firefox`, `org.gnome.Nautilus`). */
   QString appClass;
 };
 
@@ -169,7 +168,7 @@ enum class AnnotationLayer { Redaction, Default };
                                        TextFont textFont = TextFont::Neucha);
 /**
  * Discovers the focused monitor (name, geometry, scale). Fast: only one
- * `hyprctl monitors` call. Safe to call on the main thread to position the
+ * `niri msg focused-output` call. Safe to call on the main thread to position the
  * overlay after the pixel capture has already produced a frozen frame.
  */
 [[nodiscard]] bool probeFocusedMonitor(MonitorInfo &monitor, QString &error);

@@ -64,22 +64,6 @@ bool loadEditorWindowMode(const QString &filePath) {
              .toLower() == QStringLiteral("window");
 }
 
-QString editorFloatRuleScript(bool floating) {
-  // Registered before the editor window maps: floated after the fact, the
-  // window tiles for a frame and visibly pops out. The named rule
-  // coalesces across editors, and a tiled config re-registers it disabled
-  // so a floating session's rule cannot leak into tiled use. The title
-  // pattern skips the pins, whose titles have no space after the name.
-  return floating ? QStringLiteral(
-                        "hl.window_rule({ name = \"snip-editor-float\", "
-                        "match = { title = \"^snip( .+)?$\" }, "
-                        "float = true, center = true })")
-                  : QStringLiteral(
-                        "hl.window_rule({ name = \"snip-editor-float\", "
-                        "match = { title = \"^snip( .+)?$\" }, "
-                        "enabled = false })");
-}
-
 bool loadEditorWindowFloating(const QString &filePath) {
   QSettings settings(filePath, QSettings::IniFormat);
   return settings.value(QStringLiteral("editor/window"))

@@ -14,7 +14,6 @@
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QObject>
-#include <QProcess>
 #include <QPromise>
 #include <QString>
 #include <QTimer>
@@ -22,30 +21,6 @@
 #include <QtTypes>
 #include <QtLogging>
 #include <QtConcurrent/QtConcurrentRun>
-
-namespace {
-void prepareSaveAsWindow() {
-  // The overlay has no xdg-shell parent for its chooser. Without a rule,
-  // Hyprland tiles the independent dialog and rearranges the user's windows.
-  // Register before mapping, on the same worker that prepares the filename.
-  QProcess process;
-  process.start(QStringLiteral("hyprctl"),
-                {QStringLiteral("eval"),
-                 QStringLiteral("hl.window_rule({ name = \"snip-save-as\", "
-                                "match = { class = \"^snip$\", "
-                                "title = \"^Save screenshot as$\" }, "
-                                "float = true, center = true, opacity = 1 })")});
-  if (!process.waitForFinished(500)) {
-    process.kill();
-    process.waitForFinished(500);
-    qWarning("Could not configure the floating Save As window");
-  } else if (process.exitStatus() != QProcess::NormalExit ||
-             process.exitCode() != 0 ||
-             process.readAllStandardOutput().contains("error")) {
-    qWarning("Could not configure the floating Save As window");
-  }
-}
-} // namespace
 
 void CaptureEditor::cancelSaveAs() {
   // QObject stays alive after close(), and destruction can drain queued events.
@@ -79,10 +54,7 @@ void CaptureEditor::saveAs() {
     if (request == saveAsRequest_)
       showSaveAsDialog(suggested);
   });
-  const bool wayland = QGuiApplication::platformName() == QStringLiteral("wayland");
-  watcher->setFuture(QtConcurrent::run([appSlug, directory = saveAsDirectory_, wayland] {
-    if (wayland)
-      prepareSaveAsWindow();
+  watcher->setFuture(QtConcurrent::run([appSlug, directory = saveAsDirectory_] {
     const QString suggested = suggestedScreenshotPath(appSlug);
     return directory.isEmpty()
                ? suggested
@@ -103,6 +75,8 @@ void CaptureEditor::showSaveAsDialog(const QString &suggested) {
   dialog->setFont(chromeFont(13));
   dialog->resize(760, 520);
   dialog->setAttribute(Qt::WA_DeleteOnClose);
+  // Collie's window rule floats it by title: without a parent to float over,
+  // it would tile and rearrange the user's windows.
   // The overlay is hidden until the chooser has finished closing.
   dialog->setAttribute(Qt::WA_QuitOnClose, false);
   dialog->setOption(QFileDialog::DontUseNativeDialog);
@@ -118,7 +92,7 @@ void CaptureEditor::showSaveAsDialog(const QString &suggested) {
                              ? dialog->selectedFiles().value(0)
                              : QString();
     // The chooser's xdg-shell unmap and modal focus teardown must complete
-    // before the exclusive layer returns, otherwise Hyprland can hand focus
+    // before the exclusive layer returns, otherwise the compositor can hand focus
     // back to the underlying client after the overlay has already mapped.
     connect(dialog, &QObject::destroyed, this, [this, path, request] {
       QTimer::singleShot(0, this, [this, path, request] {

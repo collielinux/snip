@@ -2,11 +2,13 @@
 #include "transform-smoke.hpp"
 
 #include "capture.hpp"
+#include "niri.hpp"
 #include "surface-capture-smoke.hpp"
 
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QPainter>
 #include <QTemporaryDir>
 #include <QVector>
 
@@ -34,9 +36,53 @@ QImage indexedImage(const QVector<QVector<int>> &rows) {
   }
   return image;
 }
+/** Draws bordered tiles over noise and checks they are found by their edges. */
+bool runTileChecks(QString &error) {
+  // Two pixels per logical one: 800x500 holding three columns scrolled by an
+  // amount only the picture knows, the last one split in two.
+  constexpr qreal scale = 2;
+  const QSize output(800, 500);
+  QImage screen(1600, 1000, QImage::Format_RGB32);
+  quint32 noise = 1;
+  for (int y = 0; y < screen.height(); ++y) {
+    for (int x = 0; x < screen.width(); ++x) {
+      noise = noise * 1664525 + 1013904223;
+      screen.setPixel(x, y, noise >> 8);
+    }
+  }
+  const auto draw = [&](const QRectF &tile) {
+    QPainter painter(&screen);
+    const QRectF pixels(tile.topLeft() * scale, tile.size() * scale);
+    painter.fillRect(pixels, QColor(QStringLiteral("#72696a")));
+    painter.fillRect(pixels.adjusted(4, 4, -4, -4), QColor(QStringLiteral("#181414")));
+  };
+  const QVector<NiriTile> tiles{{1, 1, 1, {300, 450}, false, 1},
+                                {2, 2, 1, {380, 450}, true, 2},
+                                {3, 3, 1, {400, 222}, false, 3},
+                                {4, 3, 2, {400, 222}, false, 4}};
+  const QHash<quint64, QPointF> expected{{1, {-163, 38}},
+                                         {2, {143, 38}},
+                                         {3, {529, 38}},
+                                         {4, {529, 266}}};
+  for (const NiriTile &tile : tiles)
+    draw({expected.value(tile.id), tile.size});
+  if (locateNiriTiles(screen, output, tiles, {}) != expected) {
+    error = QStringLiteral("Tiles were not found by their edges");
+    return false;
+  }
+  // The same tiles with nothing drawn must be left out, not guessed.
+  screen.fill(Qt::black);
+  if (!locateNiriTiles(screen, output, tiles, {}).isEmpty()) {
+    error = QStringLiteral("Tiles were placed without any evidence");
+    return false;
+  }
+  return true;
+}
 } // namespace
 
 bool runTransformSmoke(QString &error) {
+  if (!runTileChecks(error))
+    return false;
   if (!runWaylandCleanupChecks()) {
     error =
         QStringLiteral("Wayland capture objects were not released in order");
@@ -47,21 +93,24 @@ bool runTransformSmoke(QString &error) {
     error = QStringLiteral("Could not create transform-test directory");
     return false;
   }
-  const QString fakeHyprctl =
-      QDir(fakeCommands.path()).filePath(QStringLiteral("hyprctl"));
-  const QByteArray hyprctlScript = QByteArrayLiteral(
+  const QByteArray niriScript = QByteArrayLiteral(
       "#!/usr/bin/env bash\n"
       "set -euo pipefail\n"
-      "if [[ \"${1:-}\" == \"monitors\" ]]; then\n"
-      "  printf '[{\"focused\":true,\"scale\":1.0,\"width\":300,"
-      "\"height\":200,\"transform\":%s,\"name\":\"TEST-ROTATED\","
-      "\"x\":0,\"y\":0,\"activeWorkspace\":{\"id\":7}}]\\n' "
-      "\"$SNIP_TEST_TRANSFORM\"\n"
-      "else\n"
-      "  printf '[{\"workspace\":{\"id\":7},\"at\":[0,0],\"size\":[100,100],"
-      "\"title\":\"Test window\",\"stableId\":\"w1\"}]\\n'\n"
-      "fi\n");
-  if (!writeExecutable(fakeHyprctl, hyprctlScript)) {
+      "size='\"width\":200,\"height\":300'\n"
+      "[[ $SNIP_TEST_TRANSFORM == Normal ]] && size='\"width\":300,\"height\":200'\n"
+      "case \"$3\" in\n"
+      "focused-output) printf '{\"name\":\"TEST-ROTATED\",\"current_mode\":0,"
+      "\"modes\":[{\"width\":300,\"height\":200}],\"logical\":{\"x\":0,\"y\":0,"
+      "%s,\"scale\":1.0,\"transform\":\"%s\"}}\\n' \"$size\" "
+      "\"$SNIP_TEST_TRANSFORM\" ;;\n"
+      "workspaces) printf '[{\"id\":7,\"output\":\"TEST-ROTATED\","
+      "\"is_active\":true,\"active_window_id\":1}]\\n' ;;\n"
+      "windows) printf '[{\"id\":1,\"title\":\"Test window\",\"workspace_id\":7,"
+      "\"layout\":{\"tile_size\":[100,100],\"window_size\":[100,100],"
+      "\"tile_pos_in_workspace_view\":[0,0],\"window_offset_in_tile\":[0,0]}}]\\n' ;;\n"
+      "esac\n");
+  if (!writeExecutable(QDir(fakeCommands.path()).filePath(QStringLiteral("niri")),
+                       niriScript)) {
     error = QStringLiteral("Could not create transform-test commands");
     return false;
   }
@@ -82,8 +131,8 @@ bool runTransformSmoke(QString &error) {
     qunsetenv("SNIP_TEST_CAPTURE");
     qunsetenv("SNIP_TEST_TRANSFORM");
   };
-  for (const int transform : {1, 3, 5, 7}) {
-    qputenv("SNIP_TEST_TRANSFORM", QByteArray::number(transform));
+  for (const char *transform : {"90", "270", "Flipped90", "Flipped270"}) {
+    qputenv("SNIP_TEST_TRANSFORM", transform);
     CaptureData rotatedCapture;
     if (!captureFocusedMonitor(rotatedCapture, true, error) ||
         rotatedCapture.monitor.geometry.size() != QSize(200, 300) ||
@@ -97,7 +146,7 @@ bool runTransformSmoke(QString &error) {
   }
 
   // Callers that never show the overlay skip window discovery entirely.
-  qputenv("SNIP_TEST_TRANSFORM", QByteArrayLiteral("0"));
+  qputenv("SNIP_TEST_TRANSFORM", QByteArrayLiteral("Normal"));
   CaptureData withoutWindows;
   if (!captureFocusedMonitor(withoutWindows, false, error) ||
       withoutWindows.source.size() != QSize(300, 200) ||

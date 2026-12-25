@@ -5,6 +5,7 @@
 #include "cli-path.hpp"
 #include "editor.hpp"
 #include "instance-lock.hpp"
+#include "niri.hpp"
 #include "output-config.hpp"
 #include "overlay-chrome.hpp"
 #include "overlay-dismissal.hpp"
@@ -109,21 +110,6 @@ private:
   bool sigtermInstalled_ = false;
   QSocketNotifier *notifier_ = nullptr;
 };
-// All compositor IPC runs on a worker, including the pre-map rules. A
-// missing or wedged hyprctl is bounded and never stalls a visible editor.
-QByteArray hyprctlOutput(const QStringList &arguments) {
-  QProcess process;
-  process.start(QStringLiteral("hyprctl"), arguments);
-  if (!process.waitForFinished(500)) {
-    process.kill();
-    process.waitForFinished(500);
-    return {};
-  }
-  if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
-    return {};
-  return process.readAllStandardOutput();
-}
-
 } // namespace
 
 int main(int argc, char **argv) {
@@ -426,10 +412,9 @@ int main(int argc, char **argv) {
 
   if (!editingImage) {
     qInfo().noquote() << QStringLiteral(
-                             "Captured %1 workspace %2 with %3 selectable "
+                             "Captured %1 with %2 selectable "
                              "windows")
                              .arg(capture.monitor.name)
-                             .arg(capture.monitor.workspaceId)
                              .arg(capture.windows.size());
   }
 
@@ -472,74 +457,53 @@ int main(int argc, char **argv) {
     // that path is accepted as the tiled look.
     editor.setMinimumSize(640, 420);
     editor.resize(naturalSize);
-    // Both rules registered before the window maps, so the compositor
-    // floats, centers, and keeps it opaque from the first frame instead of
-    // tiling briefly and popping out.
+    // Collie's window rule floats and centres it from the first frame. Without
+    // the rule, or for a tiled editor, ask Niri to move it once it is open.
     const bool floatingWindow = loadEditorWindowFloating(defaultConfigPath());
-    auto *rules = new QFutureWatcher<void>(&editor);
-    QObject::connect(rules, &QFutureWatcher<void>::finished, &editor,
-                     [&editor, rules, floatingWindow, naturalSize] {
-      rules->deleteLater();
-      editor.show();
-      editor.setFocus(Qt::ActiveWindowFocusReason);
-      if (!floatingWindow)
-        return;
-      auto *settle = new QTimer(&editor);
-      settle->setInterval(50);
-      settle->setSingleShot(true);
-      auto *probe = new QFutureWatcher<bool>(&editor);
-      QObject::connect(probe, &QFutureWatcher<bool>::finished, &editor,
-                       [probe, settle, attempts = 0]() mutable {
-        if (!probe->result() && ++attempts < 10)
-          settle->start();
-        else {
-          settle->deleteLater();
-          probe->deleteLater();
-        }
-      });
-      const auto placementApplied = std::make_shared<bool>(false);
-      QObject::connect(settle, &QTimer::timeout, &editor, [probe, naturalSize, placementApplied] {
-        const qint64 pid = QCoreApplication::applicationPid();
-        probe->setFuture(QtConcurrent::run([pid, naturalSize, placementApplied] {
-          const QJsonArray clients = QJsonDocument::fromJson(
-              hyprctlOutput({QStringLiteral("-j"), QStringLiteral("clients")})).array();
-          for (const QJsonValue &value : clients) {
-            const QJsonObject client = value.toObject();
-            if (client.value(QStringLiteral("pid")).toInteger() != pid)
-              continue;
-            const bool floating = client.value(QStringLiteral("floating")).toBool();
-            const QJsonArray size = client.value(QStringLiteral("size")).toArray();
-            const bool sized = size.size() == 2 &&
-                std::abs(size.at(0).toInt() - naturalSize.width()) <= 1 &&
-                std::abs(size.at(1).toInt() - naturalSize.height()) <= 1;
-            if (*placementApplied && floating && sized)
-              return true;
-            const QString selector = QStringLiteral("window = \"pid:%1\"").arg(pid);
-            const auto dispatch = [](const QString &command) {
-              return hyprctlOutput({QStringLiteral("dispatch"), command}).trimmed() == "ok";
-            };
-            if (!floating && !dispatch(QStringLiteral("hl.dsp.window.float({ %1 })").arg(selector)))
-              return false;
-            if (!dispatch(QStringLiteral("hl.dsp.window.resize({ x = %1, y = %2, relative = false, %3 })")
-                              .arg(naturalSize.width()).arg(naturalSize.height()).arg(selector)) ||
-                !dispatch(QStringLiteral("hl.dsp.window.center({ %1 })").arg(selector)))
-              return false;
-            *placementApplied = true;
-            // A successful command precedes the compositor's state update.
-            // Probe again rather than treating dispatch as confirmed placement.
-            return false;
-          }
-          return false;
-        }));
-      });
-      settle->start();
+    editor.show();
+    editor.setFocus(Qt::ActiveWindowFocusReason);
+    auto *settle = new QTimer(&editor);
+    settle->setInterval(50);
+    settle->setSingleShot(true);
+    auto *probe = new QFutureWatcher<bool>(&editor);
+    QObject::connect(probe, &QFutureWatcher<bool>::finished, &editor,
+                     [probe, settle, attempts = 0]() mutable {
+      if (!probe->result() && ++attempts < 10)
+        settle->start();
+      else {
+        settle->deleteLater();
+        probe->deleteLater();
+      }
     });
-    rules->setFuture(QtConcurrent::run([floatingWindow] {
-      hyprctlOutput({QStringLiteral("eval"), editorFloatRuleScript(floatingWindow)});
-      hyprctlOutput({QStringLiteral("eval"),
-                     QStringLiteral("hl.window_rule({ name = \"snip-editor-opaque\", "
-                                    "match = { title = \"^snip( .+)?$\" }, opacity = 1 })")});
-    }));
+    QObject::connect(settle, &QTimer::timeout, &editor,
+                     [probe, floatingWindow, naturalSize] {
+      const qint64 pid = QCoreApplication::applicationPid();
+      probe->setFuture(QtConcurrent::run([pid, floatingWindow, naturalSize] {
+        const QJsonArray windows = QJsonDocument::fromJson(
+            niriQuery({QStringLiteral("windows")}).constFirst()).array();
+        for (const QJsonValue value : windows) {
+          const QJsonObject window = value.toObject();
+          if (window.value(QStringLiteral("pid")).toInteger() != pid)
+            continue;
+          if (window.value(QStringLiteral("is_floating")).toBool() == floatingWindow)
+            return true;
+          const QString id =
+              QString::number(window.value(QStringLiteral("id")).toInteger());
+          const auto act = [&id](const char *action, const QStringList &rest = {}) {
+            return niriAction(QStringList{QString::fromLatin1(action),
+                                          QStringLiteral("--id"), id} + rest);
+          };
+          if (!floatingWindow)
+            return act("move-window-to-tiling");
+          return act("move-window-to-floating") &&
+                 act("set-window-width", {QString::number(naturalSize.width())}) &&
+                 act("set-window-height", {QString::number(naturalSize.height())}) &&
+                 act("center-window");
+        }
+        return false;
+      }));
+    });
+    settle->start();
     const int result = application.exec();
     // The closed editor may still be retaining its recent document. A fresh
     // capture must not mistake that background save for an active overlay.

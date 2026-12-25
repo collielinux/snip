@@ -3694,17 +3694,6 @@ bool runTextOutlineCheck(QString &error) {
 bool runEditorWindowConfigCheck(QString &error) {
   const QString path =
       QDir(QDir::tempPath()).filePath(QStringLiteral("snip-editor-mode.conf"));
-  const QString floatRule = editorFloatRuleScript(true);
-  const QString tiledRule = editorFloatRuleScript(false);
-  if (!floatRule.contains(QStringLiteral("float = true")) ||
-      !floatRule.contains(QStringLiteral("center = true")) ||
-      tiledRule.contains(QStringLiteral("float = true")) ||
-      !tiledRule.contains(QStringLiteral("enabled = false")) ||
-      !floatRule.contains(QStringLiteral("snip-editor-float")) ||
-      !tiledRule.contains(QStringLiteral("snip-editor-float"))) {
-    error = QStringLiteral("Editor float rule script is wrong");
-    return false;
-  }
   const auto writeConf = [&path](const QString &body) {
     QFile file(path);
     file.open(QIODevice::WriteOnly | QIODevice::Truncate);
@@ -5889,18 +5878,18 @@ bool runAsyncCaptureRegionSmoke(QApplication &application, QString &error) {
         path, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                   QFileDevice::ExeOwner);
   };
-  const QString fakeHyprctl = QDir(commands.path()).filePath(QStringLiteral("hyprctl"));
-  const QByteArray hyprctlScript =
+  const QString fakeNiri = QDir(commands.path()).filePath(QStringLiteral("niri"));
+  const QByteArray niriScript =
       QByteArrayLiteral("#!/usr/bin/env bash\n"
-                        "if [[ \"$1 $2\" == \"monitors -j\" ]]; then\n"
-                        "  printf '%s\\n' "
-                        "'[{\"focused\":true,\"scale\":1,\"width\":320,"
-                        "\"height\":240,\"transform\":0,\"name\":\"TEST\","
-                        "\"x\":0,\"y\":0,\"activeWorkspace\":{\"id\":7}}]'\n"
+                        "if [[ \"$3\" == \"focused-output\" ]]; then\n"
+                        "  printf '%s\\n' '{\"name\":\"TEST\",\"current_mode\":0,"
+                        "\"modes\":[{\"width\":320,\"height\":240}],"
+                        "\"logical\":{\"x\":0,\"y\":0,\"width\":320,"
+                        "\"height\":240,\"scale\":1}}'\n"
                         "else\n"
                         "  printf '[]\\n'\n"
                         "fi\n");
-  if (!writeExecutable(fakeHyprctl, hyprctlScript)) {
+  if (!writeExecutable(fakeNiri, niriScript)) {
     error = QStringLiteral("Could not create async capture commands");
     return false;
   }
@@ -13275,7 +13264,6 @@ int main(int argc, char **argv) {
   capture.monitor.name = QStringLiteral("TEST");
   capture.monitor.geometry = {0, 0, 800, 600};
   capture.monitor.pixelSize = {800, 600};
-  capture.monitor.workspaceId = 42;
   capture.source = QImage(800, 600, QImage::Format_ARGB32_Premultiplied);
   {
     QPainter painter(&capture.source);

@@ -36,6 +36,8 @@ add_library(snip-core STATIC
   src/cli-path.hpp
   src/icons.cpp
   src/icons.hpp
+  src/niri.cpp
+  src/niri.hpp
   src/instance-lock.cpp
   src/instance-lock.hpp
   src/overlay-dismissal.cpp

@@ -2,6 +2,7 @@
 #include <QTextLayout>
 #include <QTextOption>
 #include "capture.hpp"
+#include "niri.hpp"
 #include "pin-file.hpp"
 #include "pin-layout.hpp"
 #include "png.hpp"
@@ -38,6 +39,7 @@
 
 #include <QUrl>
 #include <QUuid>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <array>
 #include <utility>
@@ -442,84 +444,6 @@ QString screenshotTargetPath(QString &error, const QString &appSlug) {
     path =
         QDir(root).filePath(QStringLiteral("%1-%2.png").arg(stem).arg(suffix));
   return path;
-}
-
-bool parseMonitor(const QByteArray &json, MonitorInfo &monitor,
-                  QString &error) {
-  QJsonParseError parseError;
-  const QJsonDocument document = QJsonDocument::fromJson(json, &parseError);
-  if (parseError.error != QJsonParseError::NoError || !document.isArray()) {
-    error = QStringLiteral("Could not parse Hyprland monitors: %1")
-                .arg(parseError.errorString());
-    return false;
-  }
-
-  for (const QJsonValue value : document.array()) {
-    const QJsonObject object = value.toObject();
-    if (!object.value(QStringLiteral("focused")).toBool())
-      continue;
-
-    const qreal scale = object.value(QStringLiteral("scale")).toDouble(1.0);
-    const int rawWidth = object.value(QStringLiteral("width")).toInt();
-    const int rawHeight = object.value(QStringLiteral("height")).toInt();
-    const int transform = object.value(QStringLiteral("transform")).toInt();
-    int logicalWidth = qRound(rawWidth / std::max<qreal>(scale, 0.01));
-    int logicalHeight = qRound(rawHeight / std::max<qreal>(scale, 0.01));
-    if (transform == 1 || transform == 3 || transform == 5 || transform == 7)
-      std::swap(logicalWidth, logicalHeight);
-
-    monitor.name = object.value(QStringLiteral("name")).toString();
-    monitor.geometry = {object.value(QStringLiteral("x")).toInt(),
-                        object.value(QStringLiteral("y")).toInt(), logicalWidth,
-                        logicalHeight};
-    monitor.pixelSize = {rawWidth, rawHeight};
-    monitor.scale = scale;
-    monitor.workspaceId = object.value(QStringLiteral("activeWorkspace"))
-                              .toObject()
-                              .value(QStringLiteral("id"))
-                              .toInt();
-    return !monitor.name.isEmpty() && logicalWidth > 0 && logicalHeight > 0;
-  }
-
-  error = QStringLiteral("Hyprland did not report a focused monitor");
-  return false;
-}
-
-QVector<WindowTarget> parseWindows(const QByteArray &json,
-                                   const MonitorInfo &monitor) {
-  QVector<WindowTarget> result;
-  const QJsonDocument document = QJsonDocument::fromJson(json);
-  if (!document.isArray())
-    return result;
-
-  for (const QJsonValue value : document.array()) {
-    const QJsonObject object = value.toObject();
-    if (object.value(QStringLiteral("workspace"))
-            .toObject()
-            .value(QStringLiteral("id"))
-            .toInt() != monitor.workspaceId)
-      continue;
-
-    const QJsonArray at = object.value(QStringLiteral("at")).toArray();
-    const QJsonArray size = object.value(QStringLiteral("size")).toArray();
-    if (at.size() < 2 || size.size() < 2)
-      continue;
-
-    QRect rect(at.at(0).toInt() - monitor.geometry.x(),
-               at.at(1).toInt() - monitor.geometry.y(), size.at(0).toInt(),
-               size.at(1).toInt());
-    rect = rect.intersected(QRect(QPoint(), monitor.geometry.size()));
-    if (rect.isEmpty())
-      continue;
-
-    QString appClass = object.value(QStringLiteral("class")).toString();
-    QString title = object.value(QStringLiteral("title")).toString();
-    if (title.isEmpty())
-      title = appClass.isEmpty() ? QStringLiteral("window") : appClass;
-    result.push_back({rect, object.value(QStringLiteral("stableId")).toString(),
-                      std::move(title), std::move(appClass)});
-  }
-  return result;
 }
 
 namespace {
@@ -1354,17 +1278,10 @@ void paintCaptureImageShadow(QPainter &painter, const QRectF &imageRect,
 }
 
 bool probeFocusedMonitor(MonitorInfo &monitor, QString &error) {
-  StartupTimingScope timing("hyprctl monitors + parse");
-  const ProcessResult monitors =
-      runProcess(QStringLiteral("hyprctl"),
-                 {QStringLiteral("monitors"), QStringLiteral("-j")});
-  if (!monitors.finished || monitors.exitCode != 0 ||
-      !parseMonitor(monitors.output, monitor, error)) {
-    if (error.isEmpty())
-      error = QString::fromUtf8(monitors.error).trimmed();
-    return false;
-  }
-  return true;
+  StartupTimingScope timing("niri focused output + parse");
+  return parseNiriFocusedOutput(
+      niriQuery({QStringLiteral("focused-output")}, 10000).constFirst(),
+      monitor, error);
 }
 
 bool captureMonitorPixels(const MonitorInfo &monitor, CaptureData &capture,
@@ -1378,16 +1295,14 @@ bool captureMonitorPixels(const MonitorInfo &monitor, CaptureData &capture,
     return false;
   }
 
-  // Window discovery is independent of the screen grab, so let the hyprctl
+  // Window discovery is independent of the screen grab, so let the Niri
   // round trip overlap the in-process output capture.
-  QProcess clients;
-  if (includeWindows) {
-    clients.setProcessChannelMode(QProcess::SeparateChannels);
-    clients.start(QStringLiteral("hyprctl"),
-                  {QStringLiteral("clients"), QStringLiteral("-j")});
-    clients.closeWriteChannel();
-    startupTimingMark("hyprctl clients launched");
-  }
+  QFuture<QByteArrayList> discovery;
+  if (includeWindows)
+    discovery = QtConcurrent::run([] {
+      return niriQuery({QStringLiteral("windows"), QStringLiteral("workspaces")},
+                       10000);
+    });
 
   const QString testCapture = qEnvironmentVariable("SNIP_TEST_CAPTURE");
   if (!testCapture.isEmpty()) {
@@ -1407,12 +1322,10 @@ bool captureMonitorPixels(const MonitorInfo &monitor, CaptureData &capture,
   capture.previewSize = geometry.size();
 
   if (includeWindows) {
-    if (!clients.waitForFinished(10000))
-      clients.kill();
-    else if (clients.exitCode() == 0)
-      capture.windows =
-          parseWindows(clients.readAllStandardOutput(), capture.monitor);
-    startupTimingMark("hyprctl clients collected");
+    const QByteArrayList replies = discovery.result();
+    capture.windows = niriWindowTargets(replies.at(0), replies.at(1),
+                                        capture.monitor, capture.source);
+    startupTimingMark("niri windows placed");
   }
   return true;
 }

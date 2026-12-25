@@ -36,10 +36,6 @@ struct OutputConfig {
  *  compositor to float it at its natural size; tiled leaves it to the
  *  layout. */
 [[nodiscard]] bool loadEditorWindowFloating(const QString &filePath);
-/** Lua chunk registering (or, tiled, disabling) the compositor rule that
- *  floats and centers the editor window as it maps. */
-[[nodiscard]] QString editorFloatRuleScript(bool floating);
-
 /** True unless [editor] backdrop = translucent: a windowed editor paints a
  *  solid backdrop instead of the overlay's see-through dim. */
 [[nodiscard]] bool loadEditorWindowBackdropOpaque(const QString &filePath);
