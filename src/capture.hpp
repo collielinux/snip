@@ -238,7 +238,8 @@ public:
   OutputCapture(const OutputCapture &) = delete;
   OutputCapture &operator=(const OutputCapture &) = delete;
   [[nodiscard]] bool open(const QString &outputName, QString &error);
-  /// Grab the output as it is now; `timeoutMs` bounds the compositor's reply.
+  /// Grab the next frame. `timeoutMs` bounds the wait for something on the
+  /// output to change (a fully static one would otherwise block up to 2 s).
   /// Returns false on timeout as well as on real failures, and `error` is set
   /// either way; poll sessionStopped() to tell a dead session from a quiet
   /// screen and simply retry the rest.

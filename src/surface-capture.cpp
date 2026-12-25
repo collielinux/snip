@@ -4,7 +4,9 @@
 
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 
+#include <QDeadlineTimer>
 #include <QImage>
+#include <QThread>
 #include <QTransform>
 
 #include <wayland-client.h>
@@ -515,7 +517,9 @@ bool captureOutputSurface(const MonitorInfo &monitor, QImage &image,
          uprightCapture(state, takeCapturedImage(state), image, error);
 }
 
-struct OutputCapture::State : capture_detail::CaptureState {};
+struct OutputCapture::State : capture_detail::CaptureState {
+  QImage previous; // the last frame handed out, as captured
+};
 
 OutputCapture::OutputCapture() = default;
 OutputCapture::~OutputCapture() = default;
@@ -536,8 +540,25 @@ bool OutputCapture::grab(QImage &image, QString &error, int timeoutMs) {
     error = QStringLiteral("Output capture is not open");
     return false;
   }
-  return captureFrame(*state_, error, timeoutMs) &&
-         uprightCapture(*state_, copyCapturedImage(*state_), image, error);
+  // copy_with_damage would wait in the compositor, but Niri only looks for
+  // damage when it redraws: a change drawn just before the request is missed
+  // until the next one. Compare here instead, at a pace that leaves the
+  // compositor time to draw.
+  constexpr int kPollMs = 25;
+  const QDeadlineTimer deadline(timeoutMs);
+  while (captureFrame(*state_, error, 2000)) {
+    const QImage captured = copyCapturedImage(*state_);
+    if (captured != state_->previous) {
+      state_->previous = captured;
+      return uprightCapture(*state_, captured, image, error);
+    }
+    if (deadline.remainingTime() <= kPollMs) {
+      error = QStringLiteral("Nothing on the output changed");
+      return false;
+    }
+    QThread::msleep(kPollMs);
+  }
+  return false;
 }
 
 bool OutputCapture::isOpen() const { return state_ != nullptr; }
