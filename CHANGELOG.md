@@ -5,6 +5,8 @@ earlier development is recorded in the [commit history](https://github.com/colli
 
 ## Unreleased
 
+## 1.26.0
+
 ### Changed
 
 - Snip runs on Niri instead of Hyprland: captures, window selection, scrolling
@@ -276,7 +278,8 @@ earlier development is recorded in the [commit history](https://github.com/colli
 - Keep the toolbar, capture tabs, hotkey legend, and canvas geometry aligned.
 - Remove the pixels actually covered by a cut-band drag.
 
-[Unreleased changes](https://github.com/collielinux/snip/compare/v1.25.0...main)
+[Unreleased changes](https://github.com/collielinux/snip/compare/v1.26.0...main)
+· [1.26.0 changes](https://github.com/collielinux/snip/compare/v1.25.0...v1.26.0)
 · [1.25.0 changes](https://github.com/collielinux/snip/compare/v1.24.0...v1.25.0)
 · [1.24.0 changes](https://github.com/collielinux/snip/compare/v1.23.0...v1.24.0)
 · [1.23.0 changes](https://github.com/collielinux/snip/compare/v1.22.0...v1.23.0)

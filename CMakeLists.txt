@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(snip VERSION 1.25.0 LANGUAGES C CXX)
+project(snip VERSION 1.26.0 LANGUAGES C CXX)
 include(GNUInstallDirs)
 include(CTest)
 set(CMAKE_AUTOMOC ON)
